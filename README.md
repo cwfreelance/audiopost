@@ -48,7 +48,7 @@ sequenceDiagram
 
 - The API route is the only code that talks to tumblr, so the API key never reaches the browser. It normalizes tumblr's Neue Post Format into one shape for native tracks, embeds, and links. [ADR 0001](docs/adr/0001-tumblr-npf-format.md) records why NPF and not the legacy format.
 - Responses are cached at the edge: a blog's first page for 5 minutes, later pages for a day, since older posts don't change. That keeps repeat visits well inside tumblr's rate limits.
-- Audio streams straight from tumblr's CDN to the browser. One shared `<audio>` element plays every track, which is what lets iOS move to the next track with the screen locked.
+- Audio streams straight from tumblr's CDN to the browser. One shared `<audio>` element plays every track, which is what lets iOS move to the next track with the screen locked. When the next track isn't ready yet (its file is still waking up, or it's on a page still loading), that element plays a second of silence on a loop until it is, so a locked iPhone keeps the page running.
 
 ## Built with
 

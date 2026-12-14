@@ -5,6 +5,7 @@ import styles from "./now-playing.module.css";
 
 type Props = {
   current?: AudioPost;
+  loadingMore: boolean; // silence plays while the next track's page loads, so there's no track to name
   audioRef: RefObject<HTMLAudioElement | null>;
   onPrevious: () => void;
   onNext: () => void;
@@ -14,7 +15,7 @@ type Props = {
 };
 
 // The player bar. The logo mark beside the track moves its level meter while a track plays. The playback clock lives here, so its several updates a second re-render only the bar.
-export function NowPlaying({ current, audioRef, onPrevious, onNext, onPlay, onEnded, onError }: Props) {
+export function NowPlaying({ current, loadingMore, audioRef, onPrevious, onNext, onPlay, onEnded, onError }: Props) {
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -25,8 +26,14 @@ export function NowPlaying({ current, audioRef, onPrevious, onNext, onPlay, onEn
       <Mark className={styles.mark} playing={playing} />
       <div className={styles.track}>
         <p>
-          {current?.title}
-          {current?.artist && ` — ${current.artist}`}
+          {loadingMore ? (
+            "Loading more posts…"
+          ) : (
+            <>
+              {current?.title}
+              {current?.artist && ` — ${current.artist}`}
+            </>
+          )}
         </p>
         <div className={styles.seek}>
           <span>{clock(time)}</span>
@@ -84,9 +91,14 @@ export function NowPlaying({ current, audioRef, onPrevious, onNext, onPlay, onEn
           onPlay();
         }}
         onPause={() => setPlaying(false)}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+        // The silent file that fills a wait for the next track is the only source that loops. Its
+        // clock isn't shown: the bar stays at 0:00, empty, until the track starts.
+        onTimeUpdate={(e) => !e.currentTarget.loop && setTime(e.currentTarget.currentTime)}
         // Streams without a known length report Infinity; their bar stays empty.
-        onDurationChange={(e) => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
+        onDurationChange={(e) => {
+          const { loop, duration } = e.currentTarget;
+          if (!loop) setDuration(Number.isFinite(duration) ? duration : 0);
+        }}
         // A new track's source resets the clock.
         onEmptied={() => {
           setTime(0);
