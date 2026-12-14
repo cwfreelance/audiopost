@@ -2,9 +2,11 @@ import { useState, type CSSProperties, type RefObject } from "react";
 import { Mark } from "@/app/mark";
 import type { AudioPost } from "@/lib/posts";
 import styles from "./now-playing.module.css";
+import { LOADING_MORE, SILENCE_SRC } from "./player";
 
 type Props = {
   current?: AudioPost;
+  loadingMore: boolean; // the player waits in silence for the next page: it has no track to name yet
   audioRef: RefObject<HTMLAudioElement | null>;
   onPrevious: () => void;
   onNext: () => void;
@@ -14,7 +16,9 @@ type Props = {
 };
 
 // The player bar. The logo mark beside the track moves its level meter while a track plays. The playback clock lives here, so its several updates a second re-render only the bar.
-export function NowPlaying({ current, audioRef, onPrevious, onNext, onPlay, onEnded, onError }: Props) {
+// While the player waits in silence for the next track, the bar shows that track at 0:00: the silent
+// file's own clock, end, and errors are ignored.
+export function NowPlaying({ current, loadingMore, audioRef, onPrevious, onNext, onPlay, onEnded, onError }: Props) {
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -25,8 +29,14 @@ export function NowPlaying({ current, audioRef, onPrevious, onNext, onPlay, onEn
       <Mark className={styles.mark} playing={playing} />
       <div className={styles.track}>
         <p>
-          {current?.title}
-          {current?.artist && ` — ${current.artist}`}
+          {loadingMore ? (
+            LOADING_MORE
+          ) : (
+            <>
+              {current?.title}
+              {current?.artist && ` — ${current.artist}`}
+            </>
+          )}
         </p>
         <div className={styles.seek}>
           <span>{clock(time)}</span>
@@ -84,20 +94,25 @@ export function NowPlaying({ current, audioRef, onPrevious, onNext, onPlay, onEn
           onPlay();
         }}
         onPause={() => setPlaying(false)}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+        onTimeUpdate={(e) => !silence(e.currentTarget) && setTime(e.currentTarget.currentTime)}
         // Streams without a known length report Infinity; their bar stays empty.
-        onDurationChange={(e) => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
+        onDurationChange={(e) => {
+          const { duration } = e.currentTarget;
+          if (!silence(e.currentTarget)) setDuration(Number.isFinite(duration) ? duration : 0);
+        }}
         // A new track's source resets the clock.
         onEmptied={() => {
           setTime(0);
           setDuration(0);
         }}
-        onEnded={onEnded}
-        onError={onError}
+        onEnded={(e) => !silence(e.currentTarget) && onEnded()}
+        onError={(e) => !silence(e.currentTarget) && onError()}
       />
     </section>
   );
 }
+
+const silence = (audio: HTMLAudioElement) => audio.getAttribute("src") === SILENCE_SRC;
 
 // Seconds as m:ss.
 function clock(seconds: number) {

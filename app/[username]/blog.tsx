@@ -13,6 +13,7 @@ import type { AudioPost, ErrorResponse, PostsResponse } from "@/lib/posts";
 import { parseView } from "@/lib/view";
 import styles from "./blog.module.css";
 import { NowPlaying } from "./now-playing";
+import { applyPlayerAction, mediaMetadata, pageFailedAction, playerAction, type PlayerAction } from "./player";
 import { ViewControls } from "./view-controls";
 
 // Post bodies are Tumblr HTML: links open in a new tab. DOMPurify only works in the browser, and
@@ -60,28 +61,35 @@ export function Blog({ username }: { username: string }) {
   const [queue, setQueue] = useState<PlayQueue>({ posts: [], more: false, statuses: {}, checks: [] });
   const latest = useRef(queue);
   const current = queue.current;
+  // The player waits in silence for the next track, for the bar and the lock screen to show.
+  const [silent, setSilent] = useState(false);
+  // The next page failed to load, so until Try again a wait for it has nothing coming.
+  const pageFailed = useRef(false);
+
+  const drive = useCallback((action: PlayerAction | undefined) => {
+    if (!action) return;
+    applyPlayerAction(audio.current!, action);
+    setSilent(action.type === "silence");
+  }, []);
 
   // Steps the play queue and does what it says: checks the files it asks about, sending each result
-  // back, and starts the track it's ready to play. A track usually starts inside the click, the
-  // ended event, or the media key, which is what lets browsers start audio.
-  const send = useCallback(function send(event: QueueEvent) {
-    const prev = latest.current;
-    const next = (latest.current = playQueue(prev, event));
-    setQueue(next);
-    for (const post of next.checks) {
-      if (post.track.kind !== "native") continue;
-      checkFile(post.track.fileUrl).then((status) => send({ type: "checked", post, status, now: Date.now() }));
-    }
-    const moved = next.current?.id !== prev.current?.id;
-    // The card moved to expands the way a click does, so its status shows while its file is checked.
-    if (moved && next.current) setPlayExpanded(next.current.id);
-    const player = audio.current!;
-    if (next.play?.track.kind === "native") {
-      player.src = next.play.track.fileUrl;
-      // A file that fails to load also fires the element's error event, which is where failures get handled.
-      player.play().catch(() => {});
-    } else if (moved) player.pause();
-  }, []);
+  // back, and starts the track it's ready to play, or silence while it waits for one. A track usually
+  // starts inside the click, the ended event, or the media key, which is what lets browsers start audio.
+  const send = useCallback(
+    function send(event: QueueEvent) {
+      const prev = latest.current;
+      const next = (latest.current = playQueue(prev, event));
+      setQueue(next);
+      for (const post of next.checks) {
+        if (post.track.kind !== "native") continue;
+        checkFile(post.track.fileUrl).then((status) => send({ type: "checked", post, status, now: Date.now() }));
+      }
+      // The card moved to expands the way a click does, so its status shows while its file is checked.
+      if (next.current && next.current.id !== prev.current?.id) setPlayExpanded(next.current.id);
+      drive(playerAction(prev, event, next, audio.current!, pageFailed.current));
+    },
+    [drive],
+  );
 
   // The queue's clock, while a track is waking: its countdown and its retry run off it.
   const waking = Object.values(queue.statuses).some((s) => s.status === "waking");
@@ -111,6 +119,7 @@ export function Blog({ username }: { username: string }) {
   useEffect(
     () => () => {
       loading.current = undefined;
+      pageFailed.current = false;
     },
     [postsUrl],
   );
@@ -123,6 +132,8 @@ export function Blog({ username }: { username: string }) {
       if (loading.current !== url) return;
       if ("error" in next) {
         loading.current = undefined;
+        pageFailed.current = true;
+        drive(pageFailedAction(latest.current, audio.current!));
         return setMoreError({ ...next.error, at: new Date().toISOString() });
       }
       const seen = new Set(latest.current.posts.map((post) => post.id));
@@ -158,11 +169,12 @@ export function Blog({ username }: { username: string }) {
     for (const [action, handler] of handlers) navigator.mediaSession.setActionHandler(action, handler);
     return () => handlers.forEach(([action]) => navigator.mediaSession.setActionHandler(action, null));
   }, [send]);
+  // Set only when what it says changes: while a track wakes, the queue changes every second.
+  const { title, artist, album, artUrl } = mediaMetadata(queue, silent);
   useEffect(() => {
-    if (!current) return;
-    const { title, artist, album, artUrl } = current;
+    if (title === undefined) return;
     navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album, artwork: artUrl ? [{ src: artUrl }] : [] });
-  }, [current]);
+  }, [title, artist, album, artUrl]);
 
   // Clicking a native card expands it. The playing card pauses or resumes; any other starts from the top.
   function play(post: AudioPost) {
@@ -251,7 +263,13 @@ export function Blog({ username }: { username: string }) {
         {/* A later page's failure is always the generic one, so it can be tried again. Clearing it
             shows the loading indicator again, whose observer refetches the page. */}
         {moreError ? (
-          <GenericError error={moreError} onRetry={() => setMoreError(undefined)} />
+          <GenericError
+            error={moreError}
+            onRetry={() => {
+              pageFailed.current = false;
+              setMoreError(undefined);
+            }}
+          />
         ) : (
           cursor && (
             <p ref={end} role="status" className={styles.loading}>
@@ -262,6 +280,7 @@ export function Blog({ username }: { username: string }) {
       </main>
       <NowPlaying
         current={current}
+        loadingMore={silent && !!queue.waiting}
         audioRef={audio}
         onPrevious={() => send({ type: "previous" })}
         onNext={() => send({ type: "next" })}
