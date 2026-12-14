@@ -13,6 +13,7 @@ import type { AudioPost, ErrorResponse, PostsResponse } from "@/lib/posts";
 import { parseView } from "@/lib/view";
 import styles from "./blog.module.css";
 import { NowPlaying } from "./now-playing";
+import { isSilent, playerAction, silenceMetadata } from "./player";
 import { ViewControls } from "./view-controls";
 
 // Post bodies are Tumblr HTML: links open in a new tab. DOMPurify only works in the browser, and
@@ -60,10 +61,12 @@ export function Blog({ username }: { username: string }) {
   const [queue, setQueue] = useState<PlayQueue>({ posts: [], more: false, statuses: {}, checks: [] });
   const latest = useRef(queue);
   const current = queue.current;
+  // The shared player is looping silence while the next track gets ready (see player.ts).
+  const [silent, setSilent] = useState(false);
 
   // Steps the play queue and does what it says: checks the files it asks about, sending each result
-  // back, and starts the track it's ready to play. A track usually starts inside the click, the
-  // ended event, or the media key, which is what lets browsers start audio.
+  // back, and starts the track it's ready to play, or silence until it is. A track or the silence
+  // usually starts inside the click, the ended event, or the media key, which is what lets browsers start audio.
   const send = useCallback(function send(event: QueueEvent) {
     const prev = latest.current;
     const next = (latest.current = playQueue(prev, event));
@@ -76,11 +79,21 @@ export function Blog({ username }: { username: string }) {
     // The card moved to expands the way a click does, so its status shows while its file is checked.
     if (moved && next.current) setPlayExpanded(next.current.id);
     const player = audio.current!;
-    if (next.play?.track.kind === "native") {
-      player.src = next.play.track.fileUrl;
+    const action = playerAction(event, prev, next, { silent: isSilent(player), paused: player.paused });
+    if (action?.type === "load") {
+      player.loop = action.loop;
+      player.src = action.src;
       // A file that fails to load also fires the element's error event, which is where failures get handled.
-      player.play().catch(() => {});
-    } else if (moved) player.pause();
+      if (action.play) player.play().catch(() => {});
+    } else if (action?.type === "pause") {
+      player.pause();
+      if (action.unload) {
+        player.loop = false;
+        player.removeAttribute("src");
+        player.load();
+      }
+    }
+    setSilent(isSilent(player));
   }, []);
 
   // The queue's clock, while a track is waking: its countdown and its retry run off it.
@@ -158,11 +171,12 @@ export function Blog({ username }: { username: string }) {
     for (const [action, handler] of handlers) navigator.mediaSession.setActionHandler(action, handler);
     return () => handlers.forEach(([action]) => navigator.mediaSession.setActionHandler(action, null));
   }, [send]);
+  // The lock screen shows the current track, or while silence plays, what it's waiting for.
+  const { title, artist, album, artUrl }: Partial<AudioPost> = (silent ? silenceMetadata(queue) : current) ?? {};
   useEffect(() => {
-    if (!current) return;
-    const { title, artist, album, artUrl } = current;
+    if (title === undefined) return;
     navigator.mediaSession.metadata = new MediaMetadata({ title, artist, album, artwork: artUrl ? [{ src: artUrl }] : [] });
-  }, [current]);
+  }, [title, artist, album, artUrl]);
 
   // Clicking a native card expands it. The playing card pauses or resumes; any other starts from the top.
   function play(post: AudioPost) {
