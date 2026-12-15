@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type RefObject } from "react";
 import { Mark } from "@/app/mark";
 import type { AudioPost } from "@/lib/posts";
 import styles from "./now-playing.module.css";
+import { isSilence } from "./player";
 
 type Props = {
   current?: AudioPost;
@@ -84,9 +85,15 @@ export function NowPlaying({ current, audioRef, onPrevious, onNext, onPlay, onEn
           onPlay();
         }}
         onPause={() => setPlaying(false)}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+        // The silent file that plays while the next track gets ready leaves the clock at 0:00 and the bar empty.
+        onTimeUpdate={(e) => {
+          if (!isSilence(e.currentTarget)) setTime(e.currentTarget.currentTime);
+        }}
         // Streams without a known length report Infinity; their bar stays empty.
-        onDurationChange={(e) => setDuration(Number.isFinite(e.currentTarget.duration) ? e.currentTarget.duration : 0)}
+        onDurationChange={(e) => {
+          const { duration } = e.currentTarget;
+          if (!isSilence(e.currentTarget)) setDuration(Number.isFinite(duration) ? duration : 0);
+        }}
         // A new track's source resets the clock.
         onEmptied={() => {
           setTime(0);
